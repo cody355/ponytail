@@ -12,6 +12,29 @@ const path = require('path');
 const { getConfigPath, getClaudeDir, getQoderDir } = require('../hooks/ponytail-config');
 const cursorHooks = require('./cursor-hooks');
 
+// Split a shell command on && and ; only outside quotes and escapes. A quoted "a; b" is one
+// argument, not two segments. Each segment keeps the separator that came before it.
+function splitShell(cmd) {
+  const out = [];
+  let cur = '', sep = '', quote = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (quote) {
+      cur += c;
+      if (c === quote) quote = null;
+      else if (c === '\\' && quote === '"' && i + 1 < cmd.length) cur += cmd[++i];
+      continue;
+    }
+    if (c === '\\') { cur += c; if (i + 1 < cmd.length) cur += cmd[++i]; continue; }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (c === '&' && cmd[i + 1] === '&') { out.push({ sep, text: cur.trim() }); sep = '&&'; cur = ''; i++; continue; }
+    if (c === ';') { out.push({ sep, text: cur.trim() }); sep = ';'; cur = ''; continue; }
+    cur += c;
+  }
+  out.push({ sep, text: cur.trim() });
+  return out.filter((seg) => seg.text);
+}
+
 const STATUSLINE_SCRIPT = /(?:^|[\s"'\\/])ponytail-statusline\.(?:sh|ps1)(?=$|[\s"'])/;
 
 function removeIfExists(filePath, label) {
@@ -65,17 +88,13 @@ try {
   // ponytail: splits on && / ; to detect other segments — good enough; a user
   // piping statuslines together is on their own.
   if (typeof cmd === 'string' && STATUSLINE_SCRIPT.test(cmd)) {
-    const parts = cmd
-      .split(/&&|;/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const others = parts.filter((s) => !STATUSLINE_SCRIPT.test(s));
+    const others = splitShell(cmd).filter((seg) => !STATUSLINE_SCRIPT.test(seg.text));
     if (others.length === 0) {
       delete settings.statusLine;
       fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
       console.log(`Removed ponytail statusLine entry from ${settingsPath}`);
     } else {
-      settings.statusLine.command = others.join(' && ');
+      settings.statusLine.command = others.map((seg, i) => (i === 0 ? seg.text : (seg.sep || ' && ') + ' ' + seg.text)).join('');
       fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
       console.log(`Removed ponytail statusLine segment from ${settingsPath}`);
     }
