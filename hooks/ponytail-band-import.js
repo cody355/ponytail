@@ -107,6 +107,7 @@ function slim(r) {
 function readRecords(file, source) {
   const out = [];
   const take = line => {
+    line = line.replace(/^\uFEFF/, ''); // a UTF-8 BOM would hide the first record
     if (!line.startsWith('{')) return;
     try {
       const record = JSON.parse(line);
@@ -159,7 +160,9 @@ function readRecords(file, source) {
 }
 
 const reply = r => r.type === 'assistant' && r.message && r.message.model && r.message.model !== '<synthetic>';
-const tokenCount = u => (u.input_tokens || 0) + (u.output_tokens || 0) + (u.cache_read_input_tokens || 0) + cacheWrites(u);
+// Token counts from a transcript are numbers. A string would concatenate instead of adding (0 + "5" is "05").
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const tokenCount = u => num(u.input_tokens) + num(u.output_tokens) + num(u.cache_read_input_tokens) + num(cacheWrites(u));
 
 // Keep one token snapshot per reply. Billing details can appear in either copy independently.
 function combineUsage(a, b) {
@@ -293,7 +296,7 @@ function withUsage(info, messages, own) {
   for (const { model, usage } of messages.values()) {
     if (!usage) continue;
     tokens += tokenCount(usage);
-    output += usage.output_tokens || 0;
+    output += num(usage.output_tokens);
     const c = replyCost(model, usage);
     estimate = estimate === null || c === null ? null : estimate + c;
   }
@@ -997,7 +1000,7 @@ function savedPrefix(session, row) {
 }
 
 function usageItem(id, { model, usage }) {
-  return usage ? [id, tokenCount(usage), usage.output_tokens || 0, replyCost(model, usage)] : [id, 0, 0, 0];
+  return usage ? [id, tokenCount(usage), num(usage.output_tokens), replyCost(model, usage)] : [id, 0, 0, 0];
 }
 
 // A string is a copied reply. A tuple records only the tokens, output and price booked in this row.
@@ -1403,7 +1406,7 @@ function run() {
       } catch (e) { continue; } finally { if (fd !== undefined) fs.closeSync(fd); }
       let cwd;
       try {
-        const first = JSON.parse(head.split('\n', 1)[0]);
+        const first = JSON.parse(head.replace(/^\uFEFF/, '').split('\n', 1)[0]);
         if (typeof first.cwd === 'string') cwd = first.cwd;
       } catch (e) {}
       if (temporary(cwd)) continue;
